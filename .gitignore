@@ -1,0 +1,10 @@
+# Virtual environments
+.venv 
+.env 
+.envrc
+
+# Jupyter Notebook checkpoints
+*.ipynb_checkpoints*
+.ipynb_checkpoints/*
+
+*.lock

@@ -164,9 +164,6 @@ gt_val = df_validation.to_dict(orient="records")
 gt_test = df_test.to_dict(orient="records")
 
 
-# In[9]:
-
-
 def minsearch_search(query, boost=None):
     if boost is None:
         boost = {}
@@ -393,12 +390,36 @@ def llm(prompt, model="gpt-4o-mini"):
     return response.choices[0].message.content
 
 
-def rag(query, model="gpt-4o-mini"):
+def rag(query, model="gpt-5.4-mini"):
+    t0 = time()
+
     search_results = search(query)
     prompt = build_prompt(query, search_results)
-    # print(prompt)
-    answer = llm(prompt, model=model)
-    return answer
+    answer, token_stats = llm(prompt, model=model)
+
+    relevance, rel_token_stats = evaluate_relevance(query, answer)
+
+    t1 = time()
+    took = t1 - t0
+
+    openai_cost_rag = calculate_openai_cost(model, token_stats)
+    openai_cost_eval = calculate_openai_cost(model, rel_token_stats)
+    openai_cost = openai_cost_rag + openai_cost_eval
+
+    return {
+        "answer": answer,
+        "model_used": model,
+        "response_time": took,
+        "relevance": relevance.get("Relevance", "UNKNOWN"),
+        "relevance_explanation": relevance.get("Explanation", "Failed to parse"),
+        "prompt_tokens": token_stats["prompt_tokens"],
+        "completion_tokens": token_stats["completion_tokens"],
+        "total_tokens": token_stats["total_tokens"],
+        "eval_prompt_tokens": rel_token_stats["prompt_tokens"],
+        "eval_completion_tokens": rel_token_stats["completion_tokens"],
+        "eval_total_tokens": rel_token_stats["total_tokens"],
+        "openai_cost": openai_cost,
+    }
 
 
 import json
@@ -452,3 +473,24 @@ df_eval["relevance"] = df_eval.evaluation.apply(lambda d: d["Relevance"])
 df_eval.relevance.value_counts(normalize=True)
 
 df_eval.to_csv("data/rag-eval-gpt-4o.csv", index=False)
+
+
+def evaluate_relevance(question, answer):
+    prompt = evaluation_prompt_template.format(question=question, answer=answer)
+    evaluation, tokens = llm(prompt, model="gpt-5.4-mini")
+
+    try:
+        json_eval = json.loads(evaluation)
+        return json_eval, tokens
+    except json.JSONDecodeError:
+        result = {"Relevance": "UNKNOWN", "Explanation": "Failed to parse evaluation"}
+        return result, tokens
+
+
+def calculate_openai_cost(model, tokens):
+    openai_cost = 0
+    if "gpt-5.4-mini" in model:
+        openai_cost = (
+            tokens["prompt_tokens"] * 0.15 + tokens["completion_tokens"] * 0.60
+        ) / 1_000_000
+    return openai_cost
